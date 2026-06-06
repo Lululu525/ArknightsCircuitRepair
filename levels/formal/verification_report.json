@@ -1,0 +1,92 @@
+[
+  {
+    "file": "formal_level_01.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 3,
+    "cols": 4,
+    "pieces": 2,
+    "solutionPieces": 2
+  },
+  {
+    "file": "formal_level_02.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 4,
+    "cols": 4,
+    "pieces": 3,
+    "solutionPieces": 3
+  },
+  {
+    "file": "formal_level_03.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 5,
+    "cols": 5,
+    "pieces": 4,
+    "solutionPieces": 4
+  },
+  {
+    "file": "formal_level_04.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 5,
+    "cols": 6,
+    "pieces": 4,
+    "solutionPieces": 4
+  },
+  {
+    "file": "formal_level_05.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 6,
+    "cols": 6,
+    "pieces": 5,
+    "solutionPieces": 5
+  },
+  {
+    "file": "formal_level_06.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 6,
+    "cols": 7,
+    "pieces": 5,
+    "solutionPieces": 5
+  },
+  {
+    "file": "formal_level_07.txt",
+    "verified": true,
+    "colors": 1,
+    "rows": 7,
+    "cols": 7,
+    "pieces": 6,
+    "solutionPieces": 6
+  },
+  {
+    "file": "formal_level_08.txt",
+    "verified": true,
+    "colors": 2,
+    "rows": 6,
+    "cols": 6,
+    "pieces": 6,
+    "solutionPieces": 6
+  },
+  {
+    "file": "formal_level_09.txt",
+    "verified": true,
+    "colors": 2,
+    "rows": 7,
+    "cols": 7,
+    "pieces": 7,
+    "solutionPieces": 7
+  },
+  {
+    "file": "formal_level_10.txt",
+    "verified": true,
+    "colors": 2,
+    "rows": 8,
+    "cols": 8,
+    "pieces": 8,
+    "solutionPieces": 8
+  }
+]
