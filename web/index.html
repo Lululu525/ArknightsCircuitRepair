@@ -3728,6 +3728,7 @@ let placements = new Map();   // id -> {row,col,shape,color}
 let selected = null;          // {id,color,shape} currently held
 let selectedBoardId = null;
 let keyboardCursor = null;
+let hoverCursor = null;        // mouse hover preview anchor
 let boardDragState = null;      // mouse dragging state for a placed board part
 let ghost = {x:0, y:0};
 let graphicMode = true;
@@ -3872,8 +3873,9 @@ function renderBoard() {
     })));
   }
 
-  const previewCells = cursorCells(selected, keyboardCursor);
-  const previewLegal = isCursorLegal();
+  const activePreviewCursor = (selected && hoverCursor) ? hoverCursor : keyboardCursor;
+  const previewCells = cursorCells(selected, activePreviewCursor);
+  const previewLegal = selected && activePreviewCursor ? canPlace(selected, activePreviewCursor.row, activePreviewCursor.col) : false;
 
   // count per color for clue coloring
   const counts = [];
@@ -3938,6 +3940,17 @@ function renderBoard() {
       cell.style.width = cell.style.height = CELL_SIZE+'px';
       cell.dataset.row = r; cell.dataset.col = c;
 
+      // Mouse placement preview: preview follows the cell under the cursor.
+      cell.addEventListener('pointerenter', () => {
+        if (!selected) return;
+        hoverCursor = {
+          row: r - (selected.offsetR || 0),
+          col: c - (selected.offsetC || 0)
+        };
+        keyboardCursor = hoverCursor;
+        renderAll();
+      });
+
       if (previewCells.has(`${r},${c}`)) {
         cell.classList.add('preview');
         if (!previewLegal) cell.classList.add('bad-preview');
@@ -3983,16 +3996,29 @@ function renderBoard() {
       boardEl.appendChild(cell);
     }
   }
+  boardEl.addEventListener('pointerleave', () => {
+    hoverCursor = null;
+    if (selected) renderAll();
+  });
   bodyRow.appendChild(boardEl);
   boardOuter.appendChild(bodyRow);
 }
 
 const COLOR_HUE = ['#9ff000','#3cb8ff','#ff8844','#cc66ff'];
+function colorMix(hex, alpha) {
+  const clean = String(hex || '#9ff000').replace('#','');
+  const full = clean.length === 3 ? clean.split('').map(x=>x+x).join('') : clean;
+  const n = parseInt(full, 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
 function makeClue(target, current, vertical, colorIdx=0) {
   const el = document.createElement('div');
   const st = current===target ? 'ok' : current>target ? 'over' : 'under';
   if (!graphicMode) {
-    el.className = 'clue-num '+st;
+    el.className = 'clue-num '+st+' color-'+colorIdx;
     el.textContent = current+'/'+target;
     return el;
   }
@@ -4002,10 +4028,15 @@ function makeClue(target, current, vertical, colorIdx=0) {
   const col = COLOR_HUE[colorIdx%COLOR_HUE.length];
   for(let i=0;i<Math.min(target,8);i++) {
     const s = document.createElement('span');
+    // 圖形需求條：解題前也要依照該顏色顯示需求。
+    s.style.borderColor = col;
+    s.style.background = colorMix(col, i < current ? 0.68 : 0.16);
     if (i < current) {
       s.classList.add(current>target ? 'over' : 'lit');
-      s.style.background = current>target ? '' : `${col}aa`;
-      s.style.borderColor = current>target ? '' : col;
+      if (current > target) {
+        s.style.background = '';
+        s.style.borderColor = '';
+      }
     }
     bars.appendChild(s);
   }
@@ -4067,6 +4098,7 @@ function startBoardMouseDrag(id, row, col, ev) {
   const placed = placements.get(id);
   if (!placed) return;
   selected = null;
+  hoverCursor = null;
   keyboardCursor = null;
   selectedBoardId = id;
 
@@ -4143,6 +4175,7 @@ function pickPlacedPieceForMouseMove(id, cellRow, cellCol, ev) {
 
   placements.delete(id);
   selectedBoardId = null;
+  hoverCursor = null;
   keyboardCursor = { row: placed.row, col: placed.col };
 
   if (ev && typeof ev.clientX === 'number') {
@@ -4176,6 +4209,7 @@ function pickPart(id, e) {
   selected = {id, color:part.color, shape: existing ? cloneShape(existing.shape) : cloneShape(part.shape), offsetR:0, offsetC:0};
   if (existing) placements.delete(id);
 
+  hoverCursor = null;
   keyboardCursor = findFirstValidPosition(selected);
 
   if (e && typeof e.clientX === 'number') {
@@ -4197,6 +4231,7 @@ function pickFromBoard(id, r, c) {
   if (!part || !existing) return;
 
   selected = null;
+  hoverCursor = null;
   keyboardCursor = null;
   selectedBoardId = id;
   sfx('pick');
@@ -4213,6 +4248,7 @@ function tryPlace(row, col) {
     placements.set(placedId, {row, col, shape:cloneShape(selected.shape), color:selected.color});
     selectedBoardId = placedId;
     keyboardCursor = null;
+    hoverCursor = null;
     selected = null;
     sfx('place');
     setStatus('放置成功，已選取盤面元件 #'+placedId+'，可用 WASD 移動', true);
@@ -4239,10 +4275,29 @@ function canPlace(piece, row, col) {
 }
 
 function markBad(row, col) {
-  document.querySelectorAll('.cell').forEach(cell=>{
-    if(+cell.dataset.row===row&&+cell.dataset.col===col) cell.classList.add('bad');
+  const piece = selected;
+  const cells = [];
+  if (piece && piece.shape) {
+    piece.shape.forEach((shapeRow, dr) => shapeRow.forEach((v, dc) => {
+      if (!v) return;
+      const rr = row + dr;
+      const cc = col + dc;
+      if (rr >= 0 && rr < level.rows && cc >= 0 && cc < level.cols) {
+        cells.push(`${rr},${cc}`);
+      }
+    }));
+  } else {
+    cells.push(`${row},${col}`);
+  }
+
+  document.querySelectorAll('.cell').forEach(cell => {
+    const key = `${cell.dataset.row},${cell.dataset.col}`;
+    if (cells.includes(key)) cell.classList.add('bad');
   });
-  setTimeout(()=>document.querySelectorAll('.bad').forEach(c=>c.classList.remove('bad')), 450);
+
+  setTimeout(() => {
+    document.querySelectorAll('.bad').forEach(c => c.classList.remove('bad'));
+  }, 650);
 }
 
 function checkWin() {
@@ -4269,7 +4324,7 @@ function checkWin() {
    FLOATING PIECE (follows mouse)
 ══════════════════════════════════════════════ */
 function renderFloating() {
-  if (!selected) { floatingEl.style.display='none'; return; }
+  if (!selected || hoverCursor) { floatingEl.style.display='none'; return; }
   floatingEl.style.display = 'grid';
   floatingEl.innerHTML = '';
   const sz = Math.min(32, Math.max(20, Math.floor(80/Math.max(selected.shape.length,selected.shape[0].length))));
@@ -4360,7 +4415,8 @@ window.addEventListener('keydown', e => {
     if (selected) {
       selected.shape = rotateShape(selected.shape);
       clampCursorToBoard();
-      if (!isCursorLegal()) keyboardCursor = findFirstValidPosition(selected);
+      if (!isCursorLegal()) hoverCursor = null;
+  keyboardCursor = findFirstValidPosition(selected);
       floatingEl.style.transform = 'rotate(90deg)';
       setTimeout(()=>floatingEl.style.transform='rotate(0)',230);
       sfx('rotate');
@@ -4415,7 +4471,8 @@ window.addEventListener('keydown', e => {
 
   // Enter：把目前半透明預覽位置放下
   if (e.key==='Enter' && selected) {
-    if (!keyboardCursor) keyboardCursor = findFirstValidPosition(selected);
+    if (!keyboardCursor) hoverCursor = null;
+  keyboardCursor = findFirstValidPosition(selected);
     if (canPlace(selected, keyboardCursor.row, keyboardCursor.col)) {
       tryPlace(keyboardCursor.row - (selected?.offsetR || 0), keyboardCursor.col - (selected?.offsetC || 0));
     } else {
@@ -8358,24 +8415,555 @@ setTimeout(bindDesignerExportSaveDialogPatch, 1000);
 </script>
 
 
-<style id="game-screen-scale-09-fix">
-/* 遊戲畫面整體縮放 0.9，避免底部返回按鈕被瀏覽器高度卡住 */
+
+<style id="responsive-mobile-and-gomoku-login-style">
+/* =========================================================
+   Responsive UI: desktop + tablet + phone
+   ========================================================= */
+* { box-sizing: border-box; }
+
+html, body {
+  max-width: 100%;
+}
+
+/* Do not globally scale the whole interface. */
 .app-shell {
-  transform: scale(0.9) !important;
+  transform: none !important;
+}
+
+/* Tablet layout */
+@media (max-width: 1180px) {
+  .dashboard {
+    position: relative !important;
+    min-height: 100vh;
+    inset: auto !important;
+    grid-template-columns: 1fr !important;
+    padding: 20px !important;
+    overflow-y: auto !important;
+  }
+
+  .dash-left {
+    min-height: auto !important;
+  }
+
+  .dash-menu {
+    margin-top: 18px !important;
+  }
+
+  .app-shell {
+    height: auto !important;
+    min-height: 100vh !important;
+    grid-template-columns: 260px minmax(460px, 1fr) !important;
+    grid-template-areas:
+      "left main"
+      "parts parts";
+    overflow-y: auto !important;
+    padding: 18px !important;
+    gap: 16px !important;
+  }
+
+  .left-panel { grid-area: left; }
+  .center-panel { grid-area: main; }
+  .right-panel, .tray-panel, .parts-panel {
+    grid-area: parts;
+    max-height: none !important;
+  }
+
+  .designer-overlay {
+    position: relative !important;
+    min-height: 100vh !important;
+    inset: auto !important;
+    grid-template-columns: 260px 1fr !important;
+    grid-template-areas:
+      "left board"
+      "right right";
+    overflow-y: auto !important;
+    padding: 18px !important;
+  }
+
+  .designer-overlay .designer-panel:nth-child(1) { grid-area: left; }
+  .designer-overlay .designer-center { grid-area: board; }
+  .designer-overlay .designer-panel:nth-child(3) { grid-area: right; }
+}
+
+/* Phone layout */
+@media (max-width: 760px) {
+  body {
+    overflow-x: hidden !important;
+  }
+
+  .dashboard {
+    width: 100vw !important;
+    padding: 14px !important;
+    gap: 14px !important;
+  }
+
+  .dash-title {
+    font-size: clamp(28px, 9vw, 42px) !important;
+  }
+
+  .dash-kicker {
+    font-size: 11px !important;
+    letter-spacing: 3px !important;
+  }
+
+  .dash-menu button,
+  .dashboard button {
+    min-height: 48px !important;
+    font-size: 15px !important;
+  }
+
+  .app-shell {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    width: 100vw !important;
+    padding: 12px !important;
+    gap: 12px !important;
+    overflow-y: auto !important;
+  }
+
+  .left-panel {
+    width: 100% !important;
+    order: 1;
+    padding-top: 0 !important;
+  }
+
+  .left-panel h1 {
+    margin: 18px 0 10px !important;
+    font-size: 20px !important;
+  }
+
+  .hotkeys {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .hotkeys div {
+    grid-template-columns: 54px 1fr !important;
+    gap: 6px !important;
+    font-size: 13px !important;
+  }
+
+  .char-dialogue,
+  .status-card {
+    margin-top: 10px !important;
+  }
+
+  .left-btns,
+  .left-return-slot {
+    width: 100% !important;
+  }
+
+  .center-panel {
+    order: 2;
+    width: 100% !important;
+    min-height: auto !important;
+    overflow-x: auto !important;
+    padding-bottom: 8px !important;
+  }
+
+  .board-wrap,
+  .board-outer,
+  .board-area {
+    max-width: 100% !important;
+    overflow-x: auto !important;
+  }
+
+  .board-wrap {
+    transform: scale(.92);
+    transform-origin: top center;
+  }
+
+  .right-panel,
+  .tray-panel,
+  .parts-panel {
+    order: 3;
+    width: 100% !important;
+    min-height: 220px !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .tray,
+  .parts-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .mode-bar,
+  .bottom-actions {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  .mode-bar button,
+  .bottom-actions button,
+  #contextReturnBtn {
+    min-height: 48px !important;
+    font-size: 14px !important;
+  }
+
+  .designer-overlay {
+    display: flex !important;
+    flex-direction: column !important;
+    position: relative !important;
+    inset: auto !important;
+    width: 100vw !important;
+    min-height: 100vh !important;
+    padding: 12px !important;
+    gap: 12px !important;
+    overflow-y: auto !important;
+  }
+
+  .designer-panel,
+  .designer-center {
+    width: 100% !important;
+    max-height: none !important;
+  }
+
+  .designer-board-wrap {
+    overflow-x: auto !important;
+  }
+
+  .designer-board-grid {
+    transform: scale(.92);
+    transform-origin: top center;
+  }
+
+  .login-box,
+  .formal-map-box,
+  .my-levels-box,
+  .designer-export-box {
+    width: min(94vw, 620px) !important;
+    max-height: 86vh !important;
+    padding: 22px 18px !important;
+  }
+
+  .login-box h2,
+  .formal-map-box h2,
+  .my-levels-box h2 {
+    font-size: 28px !important;
+  }
+
+  .formal-map-stage {
+    transform: scale(.86);
+    transform-origin: top center;
+    height: 390px !important;
+  }
+}
+
+/* Very narrow phones */
+@media (max-width: 480px) {
+  .hotkeys {
+    grid-template-columns: 1fr !important;
+  }
+
+  .tray,
+  .parts-list {
+    grid-template-columns: 1fr !important;
+  }
+
+  .board-wrap,
+  .designer-board-grid {
+    transform: scale(.84);
+  }
+
+  .dash-left,
+  .rules-card {
+    padding: 18px !important;
+  }
+
+  .formal-map-stage {
+    transform: scale(.78);
+    height: 350px !important;
+  }
+}
+
+/* =========================================================
+   Gomoku-style local account database notice
+   ========================================================= */
+.local-db-note {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid rgba(159,240,0,.75);
+  background: rgba(159,240,0,.07);
+  color: rgba(235,246,230,.82);
+  line-height: 1.55;
+  font-size: 13px;
+}
+</style>
+
+
+<script id="gomoku-style-local-db-patch">
+/*
+  五子棋式登入資料庫：
+  使用瀏覽器本機資料庫 localStorage 儲存 username、password、正式進度、自創關卡。
+  注意：這和之前五子棋一樣是本機資料庫，不是雲端跨裝置資料庫。
+*/
+(function(){
+  const DB_KEY = 'arknights_circuit_repair_local_db_v1';
+  const CURRENT_KEY = 'arknights_circuit_current_user_v1';
+
+  class GomokuStyleLocalDatabase {
+    constructor(dbKey, currentKey) {
+      this.dbKey = dbKey;
+      this.currentKey = currentKey;
+    }
+
+    load() {
+      try {
+        const db = JSON.parse(localStorage.getItem(this.dbKey));
+        if (db && typeof db === 'object' && db.users) return db;
+      } catch (e) {}
+      return { users: {} };
+    }
+
+    save(db) {
+      localStorage.setItem(this.dbKey, JSON.stringify(db));
+    }
+
+    hasUser(username) {
+      const db = this.load();
+      return !!db.users[username];
+    }
+
+    createUser(username, password) {
+      const db = this.load();
+      if (db.users[username]) {
+        return { ok: false, message: '這個 username 已經存在，請換一個。' };
+      }
+      db.users[username] = {
+        password,
+        formalUnlocked: 1,
+        formalCompleted: 0,
+        customLevels: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      this.save(db);
+      this.setCurrent(username);
+      return { ok: true, user: db.users[username] };
+    }
+
+    login(username, password) {
+      const db = this.load();
+      if (!db.users[username] || db.users[username].password !== password) {
+        return { ok: false, message: '登入失敗，username 或 password 不正確。' };
+      }
+      this.setCurrent(username);
+      return { ok: true, user: db.users[username] };
+    }
+
+    setCurrent(username) {
+      localStorage.setItem(this.currentKey, username);
+      window.currentUserName = username;
+    }
+
+    getCurrentName() {
+      return localStorage.getItem(this.currentKey) || '';
+    }
+
+    getCurrentUser() {
+      const name = this.getCurrentName();
+      const db = this.load();
+      return name && db.users[name] ? db.users[name] : null;
+    }
+
+    updateCurrent(mutator) {
+      const name = this.getCurrentName();
+      const db = this.load();
+      if (!name || !db.users[name]) return null;
+      mutator(db.users[name]);
+      db.users[name].updatedAt = new Date().toISOString();
+      this.save(db);
+      return db.users[name];
+    }
+
+    logout() {
+      localStorage.removeItem(this.currentKey);
+      window.currentUserName = '';
+    }
+  }
+
+  window.gomokuStyleDB = new GomokuStyleLocalDatabase(DB_KEY, CURRENT_KEY);
+
+  // Override only the login/register storage functions while keeping original UI.
+  window.loadDB = function() { return window.gomokuStyleDB.load(); };
+  window.saveDB = function(db) { return window.gomokuStyleDB.save(db); };
+  window.getCurrentUser = function() { return window.gomokuStyleDB.getCurrentUser(); };
+  window.updateCurrentUser = function(mutator) {
+    const user = window.gomokuStyleDB.updateCurrent(mutator);
+    try { updateLoginUI?.(); } catch(e) {}
+    return user;
+  };
+  window.setCurrentUser = function(username) {
+    window.gomokuStyleDB.setCurrent(username);
+    try { updateLoginUI?.(); } catch(e) {}
+  };
+
+  window.handleRegister = function() {
+    const username = (document.getElementById('loginUsername')?.value || '').trim();
+    const password = document.getElementById('loginPassword')?.value || '';
+    const msg = document.getElementById('loginMessage');
+
+    if (!username || !password) {
+      if (msg) msg.textContent = '請輸入 username 和 password';
+      return;
+    }
+
+    const result = window.gomokuStyleDB.createUser(username, password);
+    if (!result.ok) {
+      if (msg) msg.textContent = result.message;
+      return;
+    }
+
+    try { updateLoginUI?.(); } catch(e) {}
+    try { closeLogin?.(); } catch(e) {}
+  };
+
+  window.handleLogin = function() {
+    const username = (document.getElementById('loginUsername')?.value || '').trim();
+    const password = document.getElementById('loginPassword')?.value || '';
+    const msg = document.getElementById('loginMessage');
+
+    const result = window.gomokuStyleDB.login(username, password);
+    if (!result.ok) {
+      if (msg) msg.textContent = result.message;
+      return;
+    }
+
+    try { updateLoginUI?.(); } catch(e) {}
+    try { closeLogin?.(); } catch(e) {}
+  };
+
+  window.logoutCurrentUser = function() {
+    window.gomokuStyleDB.logout();
+    try { updateLoginUI?.(); } catch(e) {}
+  };
+
+  window.addEventListener('DOMContentLoaded', function(){
+    window.currentUserName = window.gomokuStyleDB.getCurrentName();
+
+    const msg = document.getElementById('loginMessage');
+    if (msg && !document.getElementById('localDbNote')) {
+      const note = document.createElement('div');
+      note.id = 'localDbNote';
+      note.className = 'local-db-note';
+      note.textContent = '五子棋式本機登入：username 不可重複，進度與自創關卡會存在此瀏覽器。換手機或換電腦時不會自動同步。';
+      msg.insertAdjacentElement('afterend', note);
+    }
+
+    try { updateLoginUI?.(); } catch(e) {}
+  });
+})();
+</script>
+
+
+<style id="preview-validation-visual-fix">
+/* 數字模式：不同顏色的需求數量要能看出差異 */
+.clue-num.color-0 { color: #9ff000 !important; text-shadow: 0 0 8px rgba(159,240,0,.22); }
+.clue-num.color-1 { color: #3cb8ff !important; text-shadow: 0 0 8px rgba(60,184,255,.28); }
+.clue-num.color-2 { color: #ff8844 !important; text-shadow: 0 0 8px rgba(255,136,68,.25); }
+.clue-num.color-3 { color: #cc66ff !important; text-shadow: 0 0 8px rgba(204,102,255,.25); }
+
+.clue-num.under.color-0 { color: rgba(159,240,0,.50) !important; }
+.clue-num.under.color-1 { color: rgba(60,184,255,.58) !important; }
+.clue-num.under.color-2 { color: rgba(255,136,68,.56) !important; }
+.clue-num.under.color-3 { color: rgba(204,102,255,.56) !important; }
+.clue-num.ok { color: #f0ffb2 !important; }
+.clue-num.over { color: #ff6767 !important; }
+
+/* 放置預覽：合法時整個零件以半透明綠色顯示 */
+.cell.preview {
+  background:
+    linear-gradient(135deg, rgba(183,255,18,.58), rgba(106,184,5,.48)),
+    linear-gradient(135deg, transparent 43%, rgba(255,255,255,.16) 45%, transparent 47%),
+    var(--grid) !important;
+  border: 3px dashed rgba(230,255,95,.95) !important;
+  box-shadow: inset 0 0 0 3px rgba(25,55,0,.45), 0 0 18px rgba(159,240,0,.45) !important;
+  opacity: .78;
+}
+
+/* 非法位置：整個零件覆蓋到的格子都變紅，不只右上角一格 */
+.cell.preview.bad-preview,
+.cell.bad {
+  background:
+    linear-gradient(135deg, rgba(255,70,70,.52), rgba(105,12,12,.46)),
+    var(--grid) !important;
+  border: 3px dashed rgba(255,90,90,.98) !important;
+  box-shadow: inset 0 0 0 3px rgba(90,0,0,.55), 0 0 20px rgba(255,60,60,.42) !important;
+}
+
+/* 滑鼠在盤面上時，以盤面預覽為主，不再讓浮動零件和底下預覽分離 */
+#floatingPiece {
+  pointer-events: none !important;
+}
+</style>
+
+
+<style id="graphic-clue-target-color-fix">
+/* 圖形需求數量：解題前也依照顏色顯示需求量 */
+.bars span { opacity: 1 !important; }
+.bars span:not(.lit):not(.over) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.bars span.lit { box-shadow: 0 0 8px currentColor; }
+.col-hint, .row-hint { gap: 3px !important; }
+</style>
+
+
+<style id="global-ui-scale-09-final">
+/* 全部主要畫面統一縮放 0.9 */
+:root {
+  --global-ui-scale: 0.9;
+  --global-ui-inverse-scale: 111.111111%;
+}
+
+/* 避免縮放後出現白邊或橫向捲軸 */
+html,
+body {
+  width: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  background: #050908;
+}
+
+/* Dashboard、遊戲畫面、關卡設計器都縮放 0.9 */
+#dashboard,
+.dashboard,
+.app-shell,
+#designerOverlay,
+.designer-overlay {
+  transform: scale(var(--global-ui-scale)) !important;
   transform-origin: top center !important;
-  width: 111.111vw !important;
-  height: 111.111vh !important;
-  margin-left: calc((100vw - 111.111vw) / 2) !important;
-  margin-top: 0 !important;
+  width: var(--global-ui-inverse-scale) !important;
+  height: var(--global-ui-inverse-scale) !important;
+  min-height: var(--global-ui-inverse-scale) !important;
+  margin-left: calc((100% - var(--global-ui-inverse-scale)) / 2) !important;
 }
 
-/* 避免縮放後瀏覽器多出捲軸造成卡住 */
-body:has(.app-shell:not(.hide)) {
-  overflow: hidden !important;
+/* 彈跳視窗與地圖也一起縮放，保持整體一致 */
+.start-options-box,
+.login-box,
+.sound-modal,
+.formal-map-box,
+.my-levels-box,
+.import-modal-box,
+.designer-export-box,
+.user-confirm-box {
+  transform: scale(var(--global-ui-scale)) !important;
+  transform-origin: center center !important;
 }
 
-.app-shell:not(.hide) .parts-panel {
-  max-height: 90vh !important;
+/* 手機版不要再重複縮太多，只維持全域 0.9 */
+@media (max-width: 760px) {
+  .board-wrap,
+  .designer-board-grid,
+  .formal-map-stage {
+    transform: none !important;
+  }
 }
 </style>
 
